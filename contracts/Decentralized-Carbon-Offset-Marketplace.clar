@@ -47,9 +47,29 @@
   { total-purchased: uint }
 )
 
+(define-map retired-credits
+  { company: principal, project-id: uint }
+  { 
+    total-retired: uint,
+    last-retirement-height: uint
+  }
+)
+
+(define-map retirement-certificates
+  { certificate-id: uint }
+  {
+    company: principal,
+    project-id: uint,
+    amount: uint,
+    retirement-height: uint,
+    reason: (string-ascii 200)
+  }
+)
+
 (define-data-var next-project-id uint u1)
 (define-data-var next-listing-id uint u1)
 (define-data-var platform-fee-percentage uint u2)
+(define-data-var next-certificate-id uint u1)
 
 (define-read-only (get-project (project-id uint))
   (map-get? projects { project-id: project-id })
@@ -75,6 +95,19 @@
 
 (define-read-only (get-platform-fee)
   (ok (var-get platform-fee-percentage))
+)
+
+(define-read-only (get-retired-credits (company principal) (project-id uint))
+  (default-to { total-retired: u0, last-retirement-height: u0 }
+    (map-get? retired-credits { company: company, project-id: project-id }))
+)
+
+(define-read-only (get-retirement-certificate (certificate-id uint))
+  (map-get? retirement-certificates { certificate-id: certificate-id })
+)
+
+(define-read-only (get-total-company-retirements (company principal) (project-id uint))
+  (ok (get total-retired (get-retired-credits company project-id)))
 )
 
 (define-public (add-verifier (verifier principal))
@@ -238,4 +271,36 @@
 
 (define-read-only (get-total-supply)
   (ok (ft-get-supply carbon-credit))
+)
+
+(define-public (retire-credits (project-id uint) (amount uint) (reason (string-ascii 200)))
+  (let
+    (
+      (certificate-id (var-get next-certificate-id))
+      (project (unwrap! (map-get? projects { project-id: project-id }) err-not-found))
+      (current-retirements (get-retired-credits tx-sender project-id))
+    )
+    (asserts! (> amount u0) err-invalid-amount)
+    (asserts! (>= (ft-get-balance carbon-credit tx-sender) amount) err-insufficient-balance)
+    (try! (ft-burn? carbon-credit amount tx-sender))
+    (map-set retired-credits
+      { company: tx-sender, project-id: project-id }
+      {
+        total-retired: (+ (get total-retired current-retirements) amount),
+        last-retirement-height: stacks-block-height
+      }
+    )
+    (map-set retirement-certificates
+      { certificate-id: certificate-id }
+      {
+        company: tx-sender,
+        project-id: project-id,
+        amount: amount,
+        retirement-height: stacks-block-height,
+        reason: reason
+      }
+    )
+    (var-set next-certificate-id (+ certificate-id u1))
+    (ok certificate-id)
+  )
 )
